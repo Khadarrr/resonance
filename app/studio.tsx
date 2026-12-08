@@ -247,6 +247,7 @@ export default function Studio() {
   const [notice, setNotice] = useState("");
   const [savedAt, setSavedAt] = useState("Auto-save on");
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [soundCloudMounted, setSoundCloudMounted] = useState(false);
   const [soundCloudReady, setSoundCloudReady] = useState(false);
   const [soundCloudPlaying, setSoundCloudPlaying] = useState(false);
   const engineRef = useRef<AudioEngine | null>(null);
@@ -270,6 +271,11 @@ export default function Studio() {
 
   const handleSoundCloudPositionChange = useCallback((positionSeconds: number) => {
     soundCloudPositionRef.current = positionSeconds;
+  }, []);
+
+  const openControls = useCallback(() => {
+    setSoundCloudMounted(true);
+    setControlsOpen(true);
   }, []);
 
   const ensureAudioEngine = useCallback((Tone: typeof import("tone"), volume: number) => {
@@ -767,7 +773,7 @@ export default function Studio() {
             <button
               type="button"
               className={`room-play-button room-stream-button ${soundCloudPlaying ? "is-playing" : ""}`}
-              onClick={() => setControlsOpen(true)}
+              onClick={openControls}
               aria-label="Open SoundCloud controls"
               title={soundCloudPlaying ? "SoundCloud is playing; open stream controls" : "Open SoundCloud controls"}
             >
@@ -785,7 +791,7 @@ export default function Studio() {
           <button
             type="button"
             className="room-controls-button"
-            onClick={() => setControlsOpen(true)}
+            onClick={openControls}
             aria-expanded={controlsOpen}
             aria-controls="studio-controls"
           >
@@ -918,11 +924,13 @@ export default function Studio() {
                   <button type="button" className="instrument-add" onClick={cycleGroove}><Plus size={15} /> Load next groove</button>
                 </div>
 
-                <SoundCloudPlayer
-                  onPlayingChange={setSoundCloudPlaying}
-                  onPositionChange={handleSoundCloudPositionChange}
-                  onPlayerReady={handleSoundCloudReady}
-                />
+                {soundCloudMounted && (
+                  <SoundCloudPlayer
+                    onPlayingChange={setSoundCloudPlaying}
+                    onPositionChange={handleSoundCloudPositionChange}
+                    onPlayerReady={handleSoundCloudReady}
+                  />
+                )}
                 <div className="inspector-divider" />
                 <div className="inspector-section-heading"><div><span className="eyebrow">MIX FX</span><h3>Shape the sound</h3></div></div>
                 <div className="mix-effects">

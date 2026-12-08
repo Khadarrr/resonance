@@ -13,7 +13,7 @@ import {
 } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer, N8AO, SMAA } from "@react-three/postprocessing";
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import type { Analyser } from "tone";
 
@@ -129,6 +129,15 @@ function Surface({
 }
 
 function WarehouseSetDressing() {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setReady(true), 900);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  if (!ready) return null;
+
   return (
     <Suspense fallback={null}>
       <group>
@@ -846,17 +855,19 @@ function Room({
         soundCloudPlaying={soundCloudPlaying}
         soundCloudPositionRef={soundCloudPositionRef}
       />
-      <Environment
-        files="/environments/warehouse.hdr"
-        background={false}
-        environmentIntensity={0.12}
-        frames={1}
-        resolution={128}
-      >
-        <Lightformer position={[0, 5.4, -1.5]} scale={[8, 2.5, 1]} intensity={1.1} color="#e2d9c6" />
-        <Lightformer position={[-5, 2.4, 1]} scale={[3, 2, 1]} intensity={0.7} color={accent} />
-        <Lightformer position={[5, 3, -1]} scale={[3, 2, 1]} intensity={0.55} color="#8da79b" />
-      </Environment>
+      <Suspense fallback={null}>
+        <Environment
+          files="/environments/warehouse.hdr"
+          background={false}
+          environmentIntensity={0.12}
+          frames={1}
+          resolution={128}
+        >
+          <Lightformer position={[0, 5.4, -1.5]} scale={[8, 2.5, 1]} intensity={1.1} color="#e2d9c6" />
+          <Lightformer position={[-5, 2.4, 1]} scale={[3, 2, 1]} intensity={0.7} color={accent} />
+          <Lightformer position={[5, 3, -1]} scale={[3, 2, 1]} intensity={0.55} color="#8da79b" />
+        </Environment>
+      </Suspense>
       <ResponsiveCamera />
       <OrbitControls
         makeDefault
@@ -1135,7 +1146,7 @@ function Room({
           soundCloudPositionRef={soundCloudPositionRef}
         />
       </Suspense>
-      <ContactShadows position={[0, -0.015, 0.6]} opacity={0.18} scale={12} blur={2.5} far={4.5} />
+      <ContactShadows position={[0, -0.015, 0.6]} opacity={0.18} scale={12} blur={2.5} far={4.5} frames={1} />
       <EffectComposer
         enableNormalPass
         multisampling={0}
@@ -1159,8 +1170,8 @@ export default function StudioScene(props: StudioSceneProps) {
   return (
     <Canvas
       aria-label="Interactive 3D techno warehouse with a city skyline, a centered dance pole, clickable DJ decks and sequencer pads. Drag to orbit and scroll to zoom."
-      dpr={[1, 2]}
-      gl={{ alpha: false, antialias: true, powerPreference: "high-performance", toneMappingExposure: 1.25 }}
+      dpr={[1, 1.5]}
+      gl={{ alpha: false, antialias: false, powerPreference: "high-performance", toneMappingExposure: 1.25 }}
     >
       <Room {...props} />
     </Canvas>

@@ -1,10 +1,7 @@
-# Resonance
 
-**Make sound feel like somewhere.**
 
-Resonance is a local-first browser music studio. Step into a full-screen 3D room, orbit and zoom around the studio, play its pads, shape a loop in the 16-step sequencer, and move between four sound worlds.
+Local-first browser music studio. Step into a full-screen 3D room, orbit and zoom around the studio, play its pads, shape a loop in the 16-step sequencer, and move between four sound worlds.
 
-## What works today
 
 - Eight synthesized voices: kick, snare, closed/open hats, clap, 808 sub, chord stab, and mono lead
 - UK Garage, 808 Bounce, and Club House groove presets with adjustable tempo and swing
@@ -26,14 +23,9 @@ Resonance is a local-first browser music studio. Step into a full-screen 3D room
 
 Projects are stored in the browser under `resonance-project-v1`. No account or server is required.
 
-## Run locally
+## Live demo
 
-```bash
-npm install
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000), then press **Play** to enable audio. Browsers require a user gesture before audio can start.
+[Open Resonance](https://resonance-theta-one.vercel.app/). Press **Play** to enable audio; browsers require a user gesture before audio can start.
 
 ## Stack
 

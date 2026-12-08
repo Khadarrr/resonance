@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type {
   Analyser,
+  Compressor,
   Distortion,
   FeedbackDelay,
   Filter,
@@ -46,7 +47,7 @@ const TRACKS = [
   { id: "clap", name: "Club clap", key: "5", color: "violet" },
   { id: "openHat", name: "Open hat", key: "6", color: "mint" },
   { id: "chord", name: "Chord stab", key: "7", color: "coral" },
-  { id: "lead", name: "Mono lead", key: "8", color: "amber" },
+  { id: "lead", name: "Lead synth", key: "8", color: "amber" },
 ] as const;
 
 const WORLDS = [
@@ -61,17 +62,29 @@ type Pattern = Record<TrackId, boolean[]>;
 type WorldId = (typeof WORLDS)[number]["id"];
 type GrooveId = "techno" | "trap" | "house" | "hardstyle" | "calm432" | "nature";
 type SavedGrooveId = GrooveId | "garage";
+type GrooveLayer = { id: string; groove: GrooveId; pattern: Pattern; muted: boolean };
+type SavedGrooveLayer = {
+  id: string;
+  groove: SavedGrooveId;
+  pattern: Partial<Pattern>;
+  muted: boolean;
+};
 type TrackLevels = Record<TrackId, number>;
 type Project = {
   bpm: number;
   world: WorldId;
   pattern: Partial<Pattern>;
+  layers?: SavedGrooveLayer[];
   groove?: SavedGrooveId;
   swing?: number;
   trackLevels?: Partial<TrackLevels>;
   reverb?: number;
   delay?: number;
 };
+const STEPS_PER_BAR = 16;
+const LOOP_BARS = 4;
+const LOOP_STEPS = STEPS_PER_BAR * LOOP_BARS;
+const MAX_GROOVE_LAYERS = 8;
 type GroovePreset = {
   id: GrooveId;
   name: string;
@@ -91,22 +104,25 @@ type GroovePreset = {
 };
 type AudioEngine = {
   kick: MembraneSynth;
+  kickClick: NoiseSynth;
+  kickClickFilter: Filter;
   kickDrive: Distortion;
   snare: NoiseSynth;
   hat: NoiseSynth;
-  bass: MonoSynth;
+  bass: PolySynth<MonoSynth>;
   clap: NoiseSynth;
   openHat: NoiseSynth;
   hatFilter: Filter;
   openHatFilter: Filter;
   chord: PolySynth;
-  lead: MonoSynth;
+  lead: PolySynth<MonoSynth>;
   natureNoise: Noise;
   natureFilter: Filter;
   natureLfo: LFO;
   natureVolume: Volume;
   tone432: Oscillator;
   tone432Volume: Volume;
+  drumCompressor: Compressor;
   trackVolumes: Record<TrackId, Volume>;
   reverb: Freeverb;
   delay: FeedbackDelay;
@@ -131,6 +147,37 @@ const INITIAL_PATTERN: Pattern = {
   chord: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
   lead: [false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, true],
 };
+
+function expandPattern(pattern: Partial<Pattern>): Pattern {
+  const repeatSteps = (steps: boolean[]) =>
+    steps.length === LOOP_STEPS
+      ? [...steps]
+      : Array.from({ length: LOOP_BARS }, () => steps).flat();
+  return {
+    kick: repeatSteps(pattern.kick ?? INITIAL_PATTERN.kick),
+    snare: repeatSteps(pattern.snare ?? INITIAL_PATTERN.snare),
+    hat: repeatSteps(pattern.hat ?? INITIAL_PATTERN.hat),
+    bass: repeatSteps(pattern.bass ?? INITIAL_PATTERN.bass),
+    clap: repeatSteps(pattern.clap ?? INITIAL_PATTERN.clap),
+    openHat: repeatSteps(pattern.openHat ?? INITIAL_PATTERN.openHat),
+    chord: repeatSteps(pattern.chord ?? INITIAL_PATTERN.chord),
+    lead: repeatSteps(pattern.lead ?? INITIAL_PATTERN.lead),
+  };
+}
+
+function createEmptyPattern(): Pattern {
+  const emptyTrack = () => Array<boolean>(LOOP_STEPS).fill(false);
+  return {
+    kick: emptyTrack(),
+    snare: emptyTrack(),
+    hat: emptyTrack(),
+    bass: emptyTrack(),
+    clap: emptyTrack(),
+    openHat: emptyTrack(),
+    chord: emptyTrack(),
+    lead: emptyTrack(),
+  };
+}
 
 const DEFAULT_BASS_NOTES: [string, string, string, string] = ["C2", "C2", "G1", "Bb1"];
 const DEFAULT_CHORD_SEQUENCE: [string[], string[], string[], string[]] = [
@@ -311,28 +358,48 @@ function volumeToDb(value: number) {
   return value === 0 ? -60 : 20 * Math.log10(value / 100);
 }
 
+function isStoredPattern(value: unknown, requireComplete = false): value is Partial<Pattern> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const pattern = value as Partial<Pattern>;
+  return TRACKS.every((track) => {
+    const steps = pattern[track.id];
+    return (
+      (steps === undefined && !requireComplete) ||
+      (Array.isArray(steps) &&
+        (steps.length === STEPS_PER_BAR || steps.length === LOOP_STEPS) &&
+        steps.every((step) => typeof step === "boolean"))
+    );
+  });
+}
+
+function isSavedGrooveLayer(value: unknown): value is SavedGrooveLayer {
+  if (!value || typeof value !== "object") return false;
+  const layer = value as Partial<SavedGrooveLayer>;
+  return (
+    typeof layer.id === "string" &&
+    layer.id.length > 0 &&
+    isGrooveId(layer.groove) &&
+    isStoredPattern(layer.pattern, true) &&
+    typeof layer.muted === "boolean"
+  );
+}
+
 function isProject(value: unknown): value is Project {
   if (!value || typeof value !== "object") return false;
   const project = value as Partial<Project>;
-  const savedTrackIds = TRACKS.filter((track) => project.pattern?.[track.id] !== undefined);
   return (
     typeof project.bpm === "number" &&
     project.bpm >= 70 &&
     project.bpm <= 160 &&
     WORLDS.some((world) => world.id === project.world) &&
-    !!project.pattern &&
+    isStoredPattern(project.pattern) &&
     ["kick", "snare", "hat", "bass"].every((id) =>
-      savedTrackIds.some((track) => track.id === id),
+      project.pattern?.[id as TrackId] !== undefined,
     ) &&
-    TRACKS.every((track) => {
-      const steps = project.pattern?.[track.id];
-      return (
-        steps === undefined ||
-        (Array.isArray(steps) &&
-          steps.length === 16 &&
-          steps.every((step) => typeof step === "boolean"))
-      );
-    }) &&
+    (project.layers === undefined ||
+      (Array.isArray(project.layers) &&
+        project.layers.length <= MAX_GROOVE_LAYERS &&
+        project.layers.every(isSavedGrooveLayer))) &&
     (project.groove === undefined || isGrooveId(project.groove)) &&
     (project.swing === undefined ||
       (typeof project.swing === "number" && project.swing >= 0 && project.swing <= 60)) &&
@@ -349,7 +416,9 @@ function isProject(value: unknown): value is Project {
 }
 
 export default function Studio() {
-  const [pattern, setPattern] = useState<Pattern>(INITIAL_PATTERN);
+  const [pattern, setPattern] = useState<Pattern>(() => expandPattern(INITIAL_PATTERN));
+  const [layers, setLayers] = useState<GrooveLayer[]>([]);
+  const [barIndex, setBarIndex] = useState(0);
   const [world, setWorld] = useState<WorldId>("loft");
   const [bpm, setBpm] = useState(132);
   const [playing, setPlaying] = useState(false);
@@ -377,6 +446,7 @@ export default function Studio() {
   const soundCloudPositionRef = useRef(0);
   const stepRef = useRef(0);
   const patternRef = useRef(pattern);
+  const layersRef = useRef(layers);
   const mutedRef = useRef(mutedTracks);
   const grooveRef = useRef(groove);
   const swingRef = useRef(swing);
@@ -436,19 +506,27 @@ export default function Studio() {
       const natureLfo = new Tone.LFO(0.08, 180, 1100).connect(natureFilter.frequency);
       const tone432Volume = new Tone.Volume(-96).connect(master);
       const tone432 = new Tone.Oscillator(432, "sine").connect(tone432Volume);
+      const drumCompressor = new Tone.Compressor({
+        threshold: -18,
+        ratio: 3.2,
+        attack: 0.008,
+        release: 0.14,
+        knee: 12,
+      }).connect(reverb);
       const trackVolumes: Record<TrackId, Volume> = {
-        kick: new Tone.Volume(volumeToDb(trackLevelsRef.current.kick)).connect(reverb),
-        snare: new Tone.Volume(volumeToDb(trackLevelsRef.current.snare)).connect(reverb),
-        hat: new Tone.Volume(volumeToDb(trackLevelsRef.current.hat)).connect(reverb),
+        kick: new Tone.Volume(volumeToDb(trackLevelsRef.current.kick)).connect(drumCompressor),
+        snare: new Tone.Volume(volumeToDb(trackLevelsRef.current.snare)).connect(drumCompressor),
+        hat: new Tone.Volume(volumeToDb(trackLevelsRef.current.hat)).connect(drumCompressor),
         bass: new Tone.Volume(volumeToDb(trackLevelsRef.current.bass)).connect(reverb),
-        clap: new Tone.Volume(volumeToDb(trackLevelsRef.current.clap)).connect(reverb),
-        openHat: new Tone.Volume(volumeToDb(trackLevelsRef.current.openHat)).connect(reverb),
+        clap: new Tone.Volume(volumeToDb(trackLevelsRef.current.clap)).connect(drumCompressor),
+        openHat: new Tone.Volume(volumeToDb(trackLevelsRef.current.openHat)).connect(drumCompressor),
         chord: new Tone.Volume(volumeToDb(trackLevelsRef.current.chord)).connect(reverb),
         lead: new Tone.Volume(volumeToDb(trackLevelsRef.current.lead)).connect(reverb),
       };
+      const kickClickFilter = new Tone.Filter(2800, "highpass").connect(trackVolumes.kick);
       const hatFilter = new Tone.Filter(7600, "highpass").connect(trackVolumes.hat);
       const openHatFilter = new Tone.Filter(6200, "highpass").connect(trackVolumes.openHat);
-      const bass = new Tone.MonoSynth({
+      const bass = new Tone.PolySynth(Tone.MonoSynth, {
         oscillator: { type: selectedGroove.bassWave },
         filter: { type: "lowpass", frequency: selectedGroove.bassCutoff, Q: 1.6 },
         envelope: { attack: 0.005, decay: 0.16, sustain: 0.35, release: 0.12 },
@@ -461,14 +539,39 @@ export default function Studio() {
           octaves: 2.4,
         },
       }).connect(trackVolumes.bass);
+      bass.maxPolyphony = MAX_GROOVE_LAYERS + 1;
+      const chord = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: "triangle" },
+        envelope: { attack: 0.008, decay: 0.2, sustain: 0.12, release: 0.12 },
+      }).connect(trackVolumes.chord);
+      chord.maxPolyphony = (MAX_GROOVE_LAYERS + 1) * 3;
+      const lead = new Tone.PolySynth(Tone.MonoSynth, {
+        oscillator: { type: "sawtooth" },
+        filter: { type: "lowpass", frequency: 1800, Q: 2 },
+        envelope: { attack: 0.008, decay: 0.14, sustain: 0.28, release: 0.13 },
+        filterEnvelope: {
+          attack: 0.005,
+          decay: 0.16,
+          sustain: 0.2,
+          release: 0.12,
+          baseFrequency: 350,
+          octaves: 1.5,
+        },
+      }).connect(trackVolumes.lead);
+      lead.maxPolyphony = MAX_GROOVE_LAYERS + 1;
       analyserRef.current = analyser;
       engineRef.current = {
         kickDrive,
+        kickClick: new Tone.NoiseSynth({
+          noise: { type: "white" },
+          envelope: { attack: 0.001, decay: 0.018, sustain: 0, release: 0 },
+        }).connect(kickClickFilter),
+        kickClickFilter,
         kick: new Tone.MembraneSynth({
           pitchDecay: 0.04,
           octaves: 5.5,
           oscillator: { type: "sine" },
-          envelope: { attack: 0.001, decay: 0.34, sustain: 0.01, release: 0.18 },
+          envelope: { attack: 0.001, decay: 0.38, sustain: 0.01, release: 0.16 },
         }).connect(kickDrive),
         snare: new Tone.NoiseSynth({
           noise: { type: "pink" },
@@ -487,29 +590,15 @@ export default function Studio() {
           noise: { type: "white" },
           envelope: { attack: 0.001, decay: 0.11, sustain: 0, release: 0.025 },
         }).connect(openHatFilter),
-        chord: new Tone.PolySynth(Tone.Synth, {
-          oscillator: { type: "triangle" },
-          envelope: { attack: 0.008, decay: 0.2, sustain: 0.12, release: 0.12 },
-        }).connect(trackVolumes.chord),
-        lead: new Tone.MonoSynth({
-          oscillator: { type: "sawtooth" },
-          filter: { type: "lowpass", frequency: 1800, Q: 2 },
-          envelope: { attack: 0.008, decay: 0.14, sustain: 0.28, release: 0.13 },
-          filterEnvelope: {
-            attack: 0.005,
-            decay: 0.16,
-            sustain: 0.2,
-            release: 0.12,
-            baseFrequency: 350,
-            octaves: 1.5,
-          },
-        }).connect(trackVolumes.lead),
+        chord,
+        lead,
         natureNoise,
         natureFilter,
         natureLfo,
         natureVolume,
         tone432,
         tone432Volume,
+        drumCompressor,
         trackVolumes,
         hatFilter,
         openHatFilter,
@@ -533,43 +622,109 @@ export default function Studio() {
         const preset =
           GROOVE_PRESETS.find((item) => item.id === grooveRef.current) ?? GROOVE_PRESETS[0];
         const note = (value: string) => tunedNote(Tone, value, preset.referenceA4);
-        const beatAccent = current % 4 === 0 ? 0.92 : 0.68;
+        const barStep = current % STEPS_PER_BAR;
+        const patternLayers = [
+          { pattern: steps, preset },
+          ...layersRef.current
+            .filter((layer) => !layer.muted)
+            .map((layer) => ({
+              pattern: layer.pattern,
+              preset:
+                GROOVE_PRESETS.find((item) => item.id === layer.groove) ?? preset,
+            })),
+        ];
+        const hits = (track: TrackId) =>
+          patternLayers.filter((layer) => layer.pattern[track][current]);
+        const stackVelocity = (velocity: number, count: number) =>
+          Math.min(1, velocity * (1 + 0.07 * (count - 1)));
+        const beatAccent =
+          barStep === 0 ? 1 : barStep % 4 === 0 ? 0.92 : 0.68;
+        const kickHits = hits("kick");
 
-        if (!muted.includes("kick") && steps.kick[current]) {
+        if (!muted.includes("kick") && kickHits.length > 0) {
           currentEngine.kick.triggerAttackRelease(note(current % 8 === 4 ? "D1" : "C1"), "8n", time, beatAccent);
-        }
-        if (!muted.includes("snare") && steps.snare[current]) {
-          currentEngine.snare.triggerAttackRelease("16n", time, current % 4 === 0 ? 0.38 : 0.52);
-        }
-        if (!muted.includes("hat") && steps.hat[current]) {
-          currentEngine.hat.triggerAttackRelease("32n", time, current % 4 === 2 ? 0.34 : 0.2);
-        }
-        if (!muted.includes("bass") && steps.bass[current]) {
-          const bassNotes = preset.bassNotes ?? DEFAULT_BASS_NOTES;
-          currentEngine.bass.triggerAttackRelease(note(bassNotes[current % 4]), "8n", time, 0.52);
-        }
-        if (!muted.includes("clap") && steps.clap[current]) {
-          currentEngine.clap.triggerAttackRelease("16n", time, 0.4);
-        }
-        if (!muted.includes("openHat") && steps.openHat[current]) {
-          currentEngine.openHat.triggerAttackRelease("8n", time, 0.24);
-        }
-        if (!muted.includes("chord") && steps.chord[current]) {
-          const chords = preset.chordSequence ?? DEFAULT_CHORD_SEQUENCE;
-          currentEngine.chord.triggerAttackRelease(
-            chords[Math.floor(current / 4)].map(note),
-            "8n",
+          currentEngine.kickClick.triggerAttackRelease(
+            "64n",
             time,
-            0.22,
+            stackVelocity(barStep === 0 ? 0.48 : 0.34, kickHits.length),
           );
         }
-        if (!muted.includes("lead") && steps.lead[current]) {
-          const leadNotes = preset.leadNotes ?? DEFAULT_LEAD_NOTES;
-          currentEngine.lead.triggerAttackRelease(note(leadNotes[Math.floor(current / 4)]), "16n", time, 0.22);
+        const snareHits = hits("snare");
+        if (!muted.includes("snare") && snareHits.length > 0) {
+          currentEngine.snare.triggerAttackRelease(
+            "16n",
+            time,
+            stackVelocity(barStep % 4 === 0 ? 0.58 : 0.48, snareHits.length),
+          );
+        }
+        const hatHits = hits("hat");
+        if (!muted.includes("hat") && hatHits.length > 0) {
+          currentEngine.hat.triggerAttackRelease(
+            "32n",
+            time,
+            stackVelocity(barStep % 4 === 2 ? 0.34 : 0.2, hatHits.length),
+          );
+        }
+        const bassHits = hits("bass");
+        if (!muted.includes("bass") && bassHits.length > 0) {
+          const bassNotes = bassHits.map(({ preset: layerPreset }) => {
+            const notes = layerPreset.bassNotes ?? DEFAULT_BASS_NOTES;
+            return tunedNote(Tone, notes[current % 4], layerPreset.referenceA4);
+          });
+          currentEngine.bass.triggerAttackRelease(
+            bassNotes,
+            "8n",
+            time,
+            0.52 / Math.sqrt(bassHits.length),
+          );
+        }
+        const clapHits = hits("clap");
+        if (!muted.includes("clap") && clapHits.length > 0) {
+          currentEngine.clap.triggerAttackRelease(
+            "16n",
+            time,
+            stackVelocity(0.4, clapHits.length),
+          );
+        }
+        const openHatHits = hits("openHat");
+        if (!muted.includes("openHat") && openHatHits.length > 0) {
+          currentEngine.openHat.triggerAttackRelease(
+            "8n",
+            time,
+            stackVelocity(0.24, openHatHits.length),
+          );
+        }
+        const chordHits = hits("chord");
+        if (!muted.includes("chord") && chordHits.length > 0) {
+          const chordNotes = chordHits.flatMap(({ preset: layerPreset }) => {
+            const chords = layerPreset.chordSequence ?? DEFAULT_CHORD_SEQUENCE;
+            return chords[Math.floor(barStep / 4)].map((value) =>
+              tunedNote(Tone, value, layerPreset.referenceA4),
+            );
+          });
+          currentEngine.chord.triggerAttackRelease(
+            chordNotes,
+            "8n",
+            time,
+            0.22 / Math.sqrt(chordHits.length),
+          );
+        }
+        const leadHits = hits("lead");
+        if (!muted.includes("lead") && leadHits.length > 0) {
+          const leadNotes = leadHits.map(({ preset: layerPreset }) => {
+            const notes = layerPreset.leadNotes ?? DEFAULT_LEAD_NOTES;
+            return tunedNote(Tone, notes[Math.floor(barStep / 4)], layerPreset.referenceA4);
+          });
+          currentEngine.lead.triggerAttackRelease(
+            leadNotes,
+            "16n",
+            time,
+            0.22 / Math.sqrt(leadHits.length),
+          );
         }
 
         Tone.getDraw().schedule(() => setActiveStep(current), time);
-        stepRef.current = (current + 1) % 16;
+        stepRef.current = (current + 1) % LOOP_STEPS;
       }, "16n");
     }
     return engine;
@@ -584,7 +739,16 @@ export default function Studio() {
           if (!isProject(parsed)) {
             setNotice("The saved project is invalid, so a fresh session was opened.");
           } else {
-            setPattern({ ...INITIAL_PATTERN, ...parsed.pattern });
+            setPattern(expandPattern(parsed.pattern));
+            setLayers(
+              (parsed.layers ?? []).map((layer) => ({
+                id: layer.id,
+                groove: layer.groove === "garage" ? "techno" : layer.groove,
+                pattern: expandPattern(layer.pattern),
+                muted: layer.muted,
+              })),
+            );
+            setBarIndex(0);
             setBpm(parsed.bpm);
             setWorld(parsed.world);
             setGroove(parsed.groove === "garage" ? "techno" : parsed.groove ?? "techno");
@@ -608,6 +772,10 @@ export default function Studio() {
   }, [pattern]);
 
   useEffect(() => {
+    layersRef.current = layers;
+  }, [layers]);
+
+  useEffect(() => {
     mutedRef.current = mutedTracks;
   }, [mutedTracks]);
 
@@ -616,8 +784,10 @@ export default function Studio() {
     const preset = GROOVE_PRESETS.find((item) => item.id === groove) ?? GROOVE_PRESETS[0];
     const engine = engineRef.current;
     if (engine) {
-      engine.bass.oscillator.type = preset.bassWave;
-      engine.bass.filter.frequency.value = preset.bassCutoff;
+      engine.bass.set({
+        oscillator: { type: preset.bassWave },
+        filter: { frequency: preset.bassCutoff },
+      });
       engine.kickDrive.wet.rampTo(preset.kickDrive, 0.12);
       engine.delay.feedback.rampTo(preset.feedback, 0.12);
     }
@@ -661,6 +831,7 @@ export default function Studio() {
           bpm,
           world,
           pattern,
+          layers,
           groove,
           swing,
           trackLevels,
@@ -674,7 +845,7 @@ export default function Studio() {
         setNotice("Could not save this project in browser storage. Export a copy to keep it safe.");
       }, 0);
     }
-  }, [bpm, delayAmount, groove, hydrated, pattern, reverbAmount, swing, trackLevels, world]);
+  }, [bpm, delayAmount, groove, hydrated, layers, pattern, reverbAmount, swing, trackLevels, world]);
 
   const stopPlayback = useCallback(async () => {
     const Tone = await import("tone");
@@ -701,7 +872,7 @@ export default function Studio() {
       transport.swingSubdivision = "8n";
       transport.loop = true;
       transport.loopStart = 0;
-      transport.loopEnd = "1m";
+      transport.loopEnd = "4m";
       ensureAudioEngine(Tone, masterVolume);
 
       stepRef.current = 0;
@@ -732,6 +903,7 @@ export default function Studio() {
         const variant = padIndex % 2;
         if (voiceIndex === 0) {
           engine.kick.triggerAttackRelease(note(variant === 0 ? "C1" : "D1"), "8n", time, 0.85);
+          engine.kickClick.triggerAttackRelease("64n", time, 0.42);
         } else if (voiceIndex === 1) {
           engine.snare.triggerAttackRelease("16n", time, variant === 0 ? 0.36 : 0.56);
         } else if (voiceIndex === 2) {
@@ -814,6 +986,8 @@ export default function Studio() {
         transport.stop();
         transport.clear(engine.scheduleId);
         engine.kick.dispose();
+        engine.kickClick.dispose();
+        engine.kickClickFilter.dispose();
         engine.kickDrive.dispose();
         engine.snare.dispose();
         engine.hat.dispose();
@@ -833,6 +1007,7 @@ export default function Studio() {
         Object.values(engine.trackVolumes).forEach((volume) => volume.dispose());
         engine.reverb.dispose();
         engine.delay.dispose();
+        engine.drumCompressor.dispose();
         engine.analyser.dispose();
         engine.master.dispose();
         engine.limiter.dispose();
@@ -846,6 +1021,36 @@ export default function Studio() {
       ...current,
       [track]: current[track].map((enabled, step) => (step === index ? !enabled : enabled)),
     }));
+  };
+
+  const addGrooveLayer = () => {
+    if (!TRACKS.some((track) => pattern[track.id].some(Boolean))) {
+      setNotice("Add at least one step before saving this groove as a layer.");
+      return;
+    }
+    if (layers.length >= MAX_GROOVE_LAYERS) {
+      setNotice(`Your mix already has the maximum of ${MAX_GROOVE_LAYERS} saved layers.`);
+      return;
+    }
+
+    const preset = GROOVE_PRESETS.find((item) => item.id === groove) ?? GROOVE_PRESETS[0];
+    setLayers((current) => [
+      ...current,
+      { id: crypto.randomUUID(), groove, pattern, muted: false },
+    ]);
+    setPattern(createEmptyPattern());
+    setBarIndex(0);
+    setNotice(`${preset.name} is saved underneath. Choose another groove to add a new part.`);
+  };
+
+  const toggleGrooveLayer = (id: string) => {
+    setLayers((current) =>
+      current.map((layer) => (layer.id === id ? { ...layer, muted: !layer.muted } : layer)),
+    );
+  };
+
+  const removeGrooveLayer = (id: string) => {
+    setLayers((current) => current.filter((layer) => layer.id !== id));
   };
 
   const toggleMute = (track: TrackId) => {
@@ -864,7 +1069,8 @@ export default function Studio() {
     const preset = GROOVE_PRESETS.find((item) => item.id === value);
     if (!preset) return;
     setGroove(preset.id);
-    setPattern(preset.pattern);
+    setPattern(expandPattern(preset.pattern));
+    setBarIndex(0);
     setBpm(preset.bpm);
     setSwing(preset.swing);
     setReverbAmount(preset.reverb);
@@ -974,6 +1180,7 @@ export default function Studio() {
     bpm,
     world,
     pattern,
+    layers,
     groove,
     swing,
     trackLevels,
@@ -1114,7 +1321,7 @@ export default function Studio() {
               <div className="controls-primary">
                 <section className="sequencer-card" aria-labelledby="sequencer-title">
                   <div className="section-heading">
-                    <div className="section-title"><span className="section-icon"><SlidersHorizontal size={16} /></span><div><h2 id="sequencer-title">The rhythm room</h2><p>Build your loop, one little moment at a time.</p></div></div>
+                    <div className="section-title"><span className="section-icon"><SlidersHorizontal size={16} /></span><div><h2 id="sequencer-title">The rhythm room</h2><p>Build a four-bar loop and layer saved grooves underneath.</p></div></div>
                     <div className="sequencer-tools">
                       <label className="groove-picker">
                         <span>GROOVE</span>
@@ -1122,32 +1329,99 @@ export default function Studio() {
                           {GROOVE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
                         </select>
                       </label>
-                      <span className="step-count">8 TRACKS · 16 STEPS</span>
-                      <button type="button" className="icon-button" aria-label="Sequencer settings" onClick={() => setNotice("Your loop is 16 steps in 4/4 time.")}><Settings2 size={17} /></button>
+                      <span className="step-count">64 STEPS · 4 BARS</span>
+                      <div className="bar-picker" role="group" aria-label="Select sequencer bar">
+                        <span>BAR</span>
+                        {Array.from({ length: LOOP_BARS }, (_, index) => (
+                          <button
+                            type="button"
+                            key={index}
+                            aria-label={`Show bar ${index + 1}`}
+                            aria-pressed={barIndex === index}
+                            onClick={() => setBarIndex(index)}
+                          >
+                            {index + 1}
+                          </button>
+                        ))}
+                      </div>
+                      <button type="button" className="icon-button" aria-label="Sequencer settings" onClick={() => setNotice("Your loop is 64 steps across four bars in 4/4 time.")}><Settings2 size={17} /></button>
                     </div>
                   </div>
-                  <div className="step-numbers"><span className="track-spacer" /><span className="level-spacer" />{Array.from({ length: 16 }, (_, index) => <span key={index} className={index % 4 === 0 ? "beat-number beat-start" : "beat-number"}>{index + 1}</span>)}</div>
+                  <div className="groove-layer-controls">
+                    <div className="groove-layer-summary">
+                      <strong>GROOVE LAYERS</strong>
+                      <span>{layers.length}/{MAX_GROOVE_LAYERS} · Saved parts keep playing beneath this groove</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="save-groove-layer"
+                      onClick={addGrooveLayer}
+                      disabled={layers.length >= MAX_GROOVE_LAYERS}
+                    >
+                      <Plus size={14} />
+                      Save groove
+                    </button>
+                  </div>
+                  {layers.length > 0 && (
+                    <div className="groove-layer-list" aria-label="Saved groove layers">
+                      {layers.map((layer) => {
+                        const layerPreset =
+                          GROOVE_PRESETS.find((preset) => preset.id === layer.groove) ??
+                          GROOVE_PRESETS[0];
+                        return (
+                          <div className={`groove-layer ${layer.muted ? "layer-muted" : ""}`} key={layer.id}>
+                            <span className="groove-layer-indicator" aria-hidden="true" />
+                            <span className="groove-layer-name">{layerPreset.name}</span>
+                            <span className="groove-layer-state">{layer.muted ? "MUTED" : "PLAYING"}</span>
+                            <button
+                              type="button"
+                              className="groove-layer-toggle"
+                              aria-label={`${layer.muted ? "Enable" : "Mute"} ${layerPreset.name} layer`}
+                              aria-pressed={!layer.muted}
+                              onClick={() => toggleGrooveLayer(layer.id)}
+                            >
+                              {layer.muted ? "Unmute" : "Mute"}
+                            </button>
+                            <button
+                              type="button"
+                              className="groove-layer-remove"
+                              aria-label={`Remove ${layerPreset.name} layer`}
+                              onClick={() => removeGrooveLayer(layer.id)}
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="step-numbers"><span className="track-spacer" /><span className="level-spacer" />{Array.from({ length: STEPS_PER_BAR }, (_, index) => <span key={index} className={index % 4 === 0 ? "beat-number beat-start" : "beat-number"}>{index + 1}</span>)}</div>
                   <div className="tracks">
                     {TRACKS.map((track) => (
                       <div className={`track-row ${mutedTracks.includes(track.id) ? "track-muted" : ""}`} key={track.id}>
                         <div className="track-info"><button type="button" className={`track-toggle ${track.color}`} onClick={() => toggleMute(track.id)} aria-label={`${mutedTracks.includes(track.id) ? "Unmute" : "Mute"} ${track.name}`}><span /></button><div className="track-name"><b>{track.name}</b><small>KEY {track.key}</small></div><button type="button" className="track-menu" aria-label={`${track.name} options`} onClick={() => toggleMute(track.id)}><Ellipsis size={17} /></button></div>
                         <div className="track-level"><input aria-label={`${track.name} level`} title={`${trackLevels[track.id]}%`} type="range" min="0" max="100" value={trackLevels[track.id]} onChange={(event) => setTrackLevel(track.id, Number(event.target.value))} style={{ "--range-progress": `${trackLevels[track.id]}%` } as CSSProperties} /></div>
                         <div className="step-grid">
-                          {pattern[track.id].map((enabled, index) => (
-                            <button
-                              type="button"
-                              key={index}
-                              aria-label={`${track.name}, step ${index + 1}${enabled ? ", active" : ", inactive"}`}
-                              aria-pressed={enabled}
-                              onClick={() => toggleStep(track.id, index)}
-                              className={`step-cell ${track.color} ${enabled ? "step-on" : ""} ${activeStep === index ? "step-playing" : ""} ${index % 4 === 0 ? "bar-start" : ""}`}
-                            ><span /></button>
-                          ))}
+                          {pattern[track.id]
+                            .slice(barIndex * STEPS_PER_BAR, (barIndex + 1) * STEPS_PER_BAR)
+                            .map((enabled, relativeIndex) => {
+                              const index = barIndex * STEPS_PER_BAR + relativeIndex;
+                              return (
+                                <button
+                                  type="button"
+                                  key={index}
+                                  aria-label={`${track.name}, step ${index + 1}${enabled ? ", active" : ", inactive"}`}
+                                  aria-pressed={enabled}
+                                  onClick={() => toggleStep(track.id, index)}
+                                  className={`step-cell ${track.color} ${enabled ? "step-on" : ""} ${activeStep === index ? "step-playing" : ""} ${index % 4 === 0 ? "bar-start" : ""}`}
+                                ><span /></button>
+                              );
+                            })}
                         </div>
                       </div>
                     ))}
                   </div>
-                  <div className="sequencer-footer"><span><span className="hint-key">SPACE</span> to play</span><span><span className="hint-key">CLICK</span> a step to toggle it</span><span className="track-count-label">8 voices · 16-step pattern</span></div>
+                  <div className="sequencer-footer"><span><span className="hint-key">SPACE</span> to play</span><span><span className="hint-key">CLICK</span> a step to toggle it</span><span className="track-count-label">8 voices · 4-bar loop</span></div>
                 </section>
 
                 <section className="transport-bar" aria-label="Playback controls">

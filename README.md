@@ -1,6 +1,6 @@
 # Resonance
 
-A local-first music studio inside an interactive 3D 
+A local-first music studio inside an interactive 3D room
 
 ## Live demo
 
@@ -9,11 +9,12 @@ A local-first music studio inside an interactive 3D
 ## Features
 
 - 3D room with interactive DJ decks, pads, lighting, and four visual worlds
-- Eight-track, 16-step sequencer with Techno, Hardstyle, House, 808, Nature, and 432 Hz Calm presets
-- Synthesized drums and instruments, tempo, swing, mixer levels, reverb, and delay
+- Eight-track, 64-step sequencer with four selectable bars, Techno, Hardstyle, House, 808, Nature, and 432 Hz Calm presets
+- Save groove patterns as backing layers, then mute or remove them while building a mix
+- Synthesized instruments with layered kick attacks, drum compression, mixer controls, reverb, and delay
 - Optional wind/rain ambience and a separate quiet 432 Hz tone
 - SoundCloud streaming alongside the built-in instruments
-- Browser autosave and portable project export
+- Browser autosave and portable project export, including saved groove layers
 
 Press **Play** to start the sequencer. SoundCloud streams are user-started. Projects stay in your browser; no account is required.
 

@@ -230,7 +230,7 @@ function StudioPad({
   useFrame(({ clock }) => {
     if (!topMaterial.current) return;
     const soundCloudStep = Math.floor(soundCloudPositionRef.current * 8.32) % 16;
-    const isCurrent = (playing && activeStep === index) || (soundCloudPlaying && soundCloudStep === index);
+    const isCurrent = (playing && activeStep % 16 === index) || (soundCloudPlaying && soundCloudStep === index);
     const impact = Math.max(0, Math.min(1, (hitUntil.current - performance.now() / 1000) / 0.18));
     const pulse = isCurrent ? 0.55 + Math.sin(clock.elapsedTime * 14) * 0.18 : 0.13 + impact * 0.95;
     topMaterial.current.emissiveIntensity = pulse;

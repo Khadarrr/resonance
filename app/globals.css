@@ -1605,6 +1605,62 @@ button {
   margin-top: 12px;
 }
 
+.soundscape-toggles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.soundscape-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  color: #bdbbc0;
+  text-align: left;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.soundscape-toggle > span:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.soundscape-toggle b {
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.soundscape-toggle small {
+  color: #777780;
+  font-size: 8px;
+}
+
+.soundscape-indicator {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #55565b;
+}
+
+.soundscape-toggle.is-active {
+  border-color: var(--world-color);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f0eeea;
+}
+
+.soundscape-toggle.is-active .soundscape-indicator {
+  background: var(--world-color);
+  box-shadow: 0 0 8px var(--world-color);
+}
+
 .mix-effect-control {
   display: grid;
   gap: 9px;

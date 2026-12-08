@@ -22,13 +22,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type {
   Analyser,
+  Distortion,
   FeedbackDelay,
   Filter,
   Freeverb,
+  LFO,
   Limiter,
   MembraneSynth,
   MonoSynth,
+  Noise,
   NoiseSynth,
+  Oscillator,
   PolySynth,
   Volume,
 } from "tone";
@@ -55,13 +59,14 @@ const WORLDS = [
 type TrackId = (typeof TRACKS)[number]["id"];
 type Pattern = Record<TrackId, boolean[]>;
 type WorldId = (typeof WORLDS)[number]["id"];
-type GrooveId = "garage" | "trap" | "house";
+type GrooveId = "techno" | "trap" | "house" | "hardstyle" | "calm432" | "nature";
+type SavedGrooveId = GrooveId | "garage";
 type TrackLevels = Record<TrackId, number>;
 type Project = {
   bpm: number;
   world: WorldId;
   pattern: Partial<Pattern>;
-  groove?: GrooveId;
+  groove?: SavedGrooveId;
   swing?: number;
   trackLevels?: Partial<TrackLevels>;
   reverb?: number;
@@ -78,9 +83,15 @@ type GroovePreset = {
   delay: number;
   feedback: number;
   swing: number;
+  referenceA4: 432 | 440;
+  kickDrive: number;
+  bassNotes?: [string, string, string, string];
+  chordSequence?: [string[], string[], string[], string[]];
+  leadNotes?: [string, string, string, string];
 };
 type AudioEngine = {
   kick: MembraneSynth;
+  kickDrive: Distortion;
   snare: NoiseSynth;
   hat: NoiseSynth;
   bass: MonoSynth;
@@ -90,6 +101,12 @@ type AudioEngine = {
   openHatFilter: Filter;
   chord: PolySynth;
   lead: MonoSynth;
+  natureNoise: Noise;
+  natureFilter: Filter;
+  natureLfo: LFO;
+  natureVolume: Volume;
+  tone432: Oscillator;
+  tone432Volume: Volume;
   trackVolumes: Record<TrackId, Volume>;
   reverb: Freeverb;
   delay: FeedbackDelay;
@@ -105,28 +122,39 @@ const StudioScene = dynamic(() => import("./studio-scene"), {
 });
 
 const INITIAL_PATTERN: Pattern = {
-  kick: [true, false, false, true, false, false, true, false, true, false, false, false, false, true, false, false],
+  kick: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false],
   snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
   hat: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false],
   bass: [true, false, false, true, false, false, true, false, true, false, false, true, false, false, true, false],
-  clap: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+  clap: Array(16).fill(false),
   openHat: [false, false, true, false, false, false, true, false, false, false, true, false, false, false, true, false],
-  chord: [false, false, true, false, false, false, true, false, false, false, true, false, false, false, true, false],
+  chord: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
   lead: [false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, true],
 };
 
+const DEFAULT_BASS_NOTES: [string, string, string, string] = ["C2", "C2", "G1", "Bb1"];
+const DEFAULT_CHORD_SEQUENCE: [string[], string[], string[], string[]] = [
+  ["C3", "Eb3", "G3"],
+  ["Ab2", "C3", "Eb3"],
+  ["Bb2", "D3", "F3"],
+  ["G2", "Bb2", "D3"],
+];
+const DEFAULT_LEAD_NOTES: [string, string, string, string] = ["C4", "Eb4", "G4", "Bb4"];
+
 const GROOVE_PRESETS: GroovePreset[] = [
   {
-    id: "garage",
-    name: "UK Garage",
+    id: "techno",
+    name: "Warehouse Techno",
     bpm: 132,
     pattern: INITIAL_PATTERN,
     bassWave: "sawtooth",
     bassCutoff: 420,
-    reverb: 16,
-    delay: 15,
-    feedback: 0.2,
-    swing: 22,
+    reverb: 12,
+    delay: 10,
+    feedback: 0.16,
+    swing: 4,
+    referenceA4: 440,
+    kickDrive: 0.18,
   },
   {
     id: "trap",
@@ -149,6 +177,8 @@ const GROOVE_PRESETS: GroovePreset[] = [
     delay: 12,
     feedback: 0.16,
     swing: 8,
+    referenceA4: 440,
+    kickDrive: 0.1,
   },
   {
     id: "house",
@@ -171,6 +201,88 @@ const GROOVE_PRESETS: GroovePreset[] = [
     delay: 10,
     feedback: 0.12,
     swing: 12,
+    referenceA4: 440,
+    kickDrive: 0.08,
+  },
+  {
+    id: "hardstyle",
+    name: "Hardstyle Rush",
+    bpm: 150,
+    pattern: {
+      ...INITIAL_PATTERN,
+      kick: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false],
+      snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      hat: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false],
+      bass: [true, false, false, false, false, false, true, false, true, false, false, false, false, false, true, false],
+      clap: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      openHat: [false, false, true, false, false, false, true, false, false, false, true, false, false, false, true, false],
+      chord: [true, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false],
+      lead: [false, false, false, true, false, false, false, false, false, false, true, false, false, false, false, false],
+    },
+    bassWave: "sawtooth",
+    bassCutoff: 500,
+    reverb: 8,
+    delay: 8,
+    feedback: 0.12,
+    swing: 0,
+    referenceA4: 440,
+    kickDrive: 0.82,
+  },
+  {
+    id: "calm432",
+    name: "432 Hz Calm",
+    bpm: 82,
+    pattern: {
+      ...INITIAL_PATTERN,
+      kick: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
+      snare: Array(16).fill(false),
+      hat: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      bass: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
+      clap: Array(16).fill(false),
+      openHat: Array(16).fill(false),
+      chord: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
+      lead: [false, false, false, true, false, false, false, false, false, false, false, true, false, false, false, false],
+    },
+    bassWave: "triangle",
+    bassCutoff: 260,
+    reverb: 32,
+    delay: 14,
+    feedback: 0.14,
+    swing: 0,
+    referenceA4: 432,
+    kickDrive: 0,
+    bassNotes: ["C2", "G1", "A1", "G1"],
+    chordSequence: [
+      ["C3", "E3", "G3"],
+      ["A2", "C3", "E3"],
+      ["F2", "A2", "C3"],
+      ["G2", "B2", "D3"],
+    ],
+    leadNotes: ["E4", "G4", "A4", "G4"],
+  },
+  {
+    id: "nature",
+    name: "Nature Flow",
+    bpm: 96,
+    pattern: {
+      ...INITIAL_PATTERN,
+      kick: [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
+      snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      hat: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false],
+      bass: [true, false, false, false, false, false, true, false, true, false, false, false, false, false, true, false],
+      clap: Array(16).fill(false),
+      openHat: [false, false, false, false, false, false, true, false, false, false, false, false, false, false, true, false],
+      chord: [true, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false],
+      lead: [false, false, false, false, false, true, false, false, false, false, false, false, false, false, true, false],
+    },
+    bassWave: "triangle",
+    bassCutoff: 300,
+    reverb: 24,
+    delay: 12,
+    feedback: 0.12,
+    swing: 8,
+    referenceA4: 440,
+    kickDrive: 0.04,
   },
 ];
 
@@ -185,8 +297,14 @@ const INITIAL_TRACK_LEVELS: TrackLevels = {
   lead: 34,
 };
 
-function isGrooveId(value: unknown): value is GrooveId {
-  return GROOVE_PRESETS.some((groove) => groove.id === value);
+function isGrooveId(value: unknown): value is SavedGrooveId {
+  return value === "garage" || GROOVE_PRESETS.some((groove) => groove.id === value);
+}
+
+function tunedNote(Tone: typeof import("tone"), note: string, referenceA4: 432 | 440) {
+  if (referenceA4 === 440) return note;
+  const midiNote = Tone.Frequency(note).toMidi();
+  return referenceA4 * 2 ** ((midiNote - 69) / 12);
 }
 
 function volumeToDb(value: number) {
@@ -237,11 +355,11 @@ export default function Studio() {
   const [playing, setPlaying] = useState(false);
   const [activeStep, setActiveStep] = useState(-1);
   const [masterVolume, setMasterVolume] = useState(72);
-  const [groove, setGroove] = useState<GrooveId>("garage");
-  const [swing, setSwing] = useState(22);
+  const [groove, setGroove] = useState<GrooveId>("techno");
+  const [swing, setSwing] = useState(4);
   const [trackLevels, setTrackLevels] = useState<TrackLevels>(INITIAL_TRACK_LEVELS);
-  const [reverbAmount, setReverbAmount] = useState(16);
-  const [delayAmount, setDelayAmount] = useState(15);
+  const [reverbAmount, setReverbAmount] = useState(12);
+  const [delayAmount, setDelayAmount] = useState(10);
   const [mutedTracks, setMutedTracks] = useState<TrackId[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [notice, setNotice] = useState("");
@@ -250,6 +368,10 @@ export default function Studio() {
   const [soundCloudMounted, setSoundCloudMounted] = useState(false);
   const [soundCloudReady, setSoundCloudReady] = useState(false);
   const [soundCloudPlaying, setSoundCloudPlaying] = useState(false);
+  const [natureEnabled, setNatureEnabled] = useState(false);
+  const [tone432Enabled, setTone432Enabled] = useState(false);
+  const [natureLoading, setNatureLoading] = useState(false);
+  const [tone432Loading, setTone432Loading] = useState(false);
   const engineRef = useRef<AudioEngine | null>(null);
   const analyserRef = useRef<Analyser | null>(null);
   const soundCloudPositionRef = useRef(0);
@@ -261,6 +383,14 @@ export default function Studio() {
   const trackLevelsRef = useRef(trackLevels);
   const reverbAmountRef = useRef(reverbAmount);
   const delayAmountRef = useRef(delayAmount);
+  const natureEnabledRef = useRef(false);
+  const tone432EnabledRef = useRef(false);
+  const natureSourceStartedRef = useRef(false);
+  const tone432SourceStartedRef = useRef(false);
+  const natureStopTimeoutRef = useRef<number | null>(null);
+  const tone432StopTimeoutRef = useRef<number | null>(null);
+  const natureTogglePendingRef = useRef(false);
+  const tone432TogglePendingRef = useRef(false);
 
   const selectedWorld = WORLDS.find((item) => item.id === world) ?? WORLDS[0];
 
@@ -296,8 +426,16 @@ export default function Studio() {
         feedback: selectedGroove.feedback,
         wet: delayAmountRef.current / 100,
       });
+      const kickDrive = new Tone.Distortion({ distortion: 0.72, oversample: "2x" });
+      kickDrive.wet.value = selectedGroove.kickDrive;
       reverb.connect(delay);
       delay.connect(master);
+      const natureVolume = new Tone.Volume(-96).connect(master);
+      const natureFilter = new Tone.Filter(800, "lowpass").connect(natureVolume);
+      const natureNoise = new Tone.Noise({ type: "pink", fadeIn: 0.6, fadeOut: 0.6 }).connect(natureFilter);
+      const natureLfo = new Tone.LFO(0.08, 180, 1100).connect(natureFilter.frequency);
+      const tone432Volume = new Tone.Volume(-96).connect(master);
+      const tone432 = new Tone.Oscillator(432, "sine").connect(tone432Volume);
       const trackVolumes: Record<TrackId, Volume> = {
         kick: new Tone.Volume(volumeToDb(trackLevelsRef.current.kick)).connect(reverb),
         snare: new Tone.Volume(volumeToDb(trackLevelsRef.current.snare)).connect(reverb),
@@ -325,12 +463,13 @@ export default function Studio() {
       }).connect(trackVolumes.bass);
       analyserRef.current = analyser;
       engineRef.current = {
+        kickDrive,
         kick: new Tone.MembraneSynth({
           pitchDecay: 0.04,
           octaves: 5.5,
           oscillator: { type: "sine" },
           envelope: { attack: 0.001, decay: 0.34, sustain: 0.01, release: 0.18 },
-        }).connect(trackVolumes.kick),
+        }).connect(kickDrive),
         snare: new Tone.NoiseSynth({
           noise: { type: "pink" },
           envelope: { attack: 0.001, decay: 0.16, sustain: 0 },
@@ -365,6 +504,12 @@ export default function Studio() {
             octaves: 1.5,
           },
         }).connect(trackVolumes.lead),
+        natureNoise,
+        natureFilter,
+        natureLfo,
+        natureVolume,
+        tone432,
+        tone432Volume,
         trackVolumes,
         hatFilter,
         openHatFilter,
@@ -385,10 +530,13 @@ export default function Studio() {
         const muted = mutedRef.current;
         const currentEngine = engineRef.current;
         if (!currentEngine) return;
+        const preset =
+          GROOVE_PRESETS.find((item) => item.id === grooveRef.current) ?? GROOVE_PRESETS[0];
+        const note = (value: string) => tunedNote(Tone, value, preset.referenceA4);
         const beatAccent = current % 4 === 0 ? 0.92 : 0.68;
 
         if (!muted.includes("kick") && steps.kick[current]) {
-          currentEngine.kick.triggerAttackRelease(current % 8 === 4 ? "D1" : "C1", "8n", time, beatAccent);
+          currentEngine.kick.triggerAttackRelease(note(current % 8 === 4 ? "D1" : "C1"), "8n", time, beatAccent);
         }
         if (!muted.includes("snare") && steps.snare[current]) {
           currentEngine.snare.triggerAttackRelease("16n", time, current % 4 === 0 ? 0.38 : 0.52);
@@ -397,7 +545,8 @@ export default function Studio() {
           currentEngine.hat.triggerAttackRelease("32n", time, current % 4 === 2 ? 0.34 : 0.2);
         }
         if (!muted.includes("bass") && steps.bass[current]) {
-          currentEngine.bass.triggerAttackRelease(["C2", "C2", "G1", "Bb1"][current % 4], "8n", time, 0.52);
+          const bassNotes = preset.bassNotes ?? DEFAULT_BASS_NOTES;
+          currentEngine.bass.triggerAttackRelease(note(bassNotes[current % 4]), "8n", time, 0.52);
         }
         if (!muted.includes("clap") && steps.clap[current]) {
           currentEngine.clap.triggerAttackRelease("16n", time, 0.4);
@@ -406,16 +555,17 @@ export default function Studio() {
           currentEngine.openHat.triggerAttackRelease("8n", time, 0.24);
         }
         if (!muted.includes("chord") && steps.chord[current]) {
-          const chords = [
-            ["C3", "Eb3", "G3"],
-            ["Ab2", "C3", "Eb3"],
-            ["Bb2", "D3", "F3"],
-            ["G2", "Bb2", "D3"],
-          ];
-          currentEngine.chord.triggerAttackRelease(chords[Math.floor(current / 4)], "8n", time, 0.22);
+          const chords = preset.chordSequence ?? DEFAULT_CHORD_SEQUENCE;
+          currentEngine.chord.triggerAttackRelease(
+            chords[Math.floor(current / 4)].map(note),
+            "8n",
+            time,
+            0.22,
+          );
         }
         if (!muted.includes("lead") && steps.lead[current]) {
-          currentEngine.lead.triggerAttackRelease(["C4", "Eb4", "G4", "Bb4"][Math.floor(current / 4)], "16n", time, 0.22);
+          const leadNotes = preset.leadNotes ?? DEFAULT_LEAD_NOTES;
+          currentEngine.lead.triggerAttackRelease(note(leadNotes[Math.floor(current / 4)]), "16n", time, 0.22);
         }
 
         Tone.getDraw().schedule(() => setActiveStep(current), time);
@@ -437,7 +587,7 @@ export default function Studio() {
             setPattern({ ...INITIAL_PATTERN, ...parsed.pattern });
             setBpm(parsed.bpm);
             setWorld(parsed.world);
-            setGroove(parsed.groove ?? "garage");
+            setGroove(parsed.groove === "garage" ? "techno" : parsed.groove ?? "techno");
             setSwing(parsed.swing ?? GROOVE_PRESETS[0].swing);
             setTrackLevels({ ...INITIAL_TRACK_LEVELS, ...parsed.trackLevels });
             setReverbAmount(parsed.reverb ?? GROOVE_PRESETS[0].reverb);
@@ -468,6 +618,7 @@ export default function Studio() {
     if (engine) {
       engine.bass.oscillator.type = preset.bassWave;
       engine.bass.filter.frequency.value = preset.bassCutoff;
+      engine.kickDrive.wet.rampTo(preset.kickDrive, 0.12);
       engine.delay.feedback.rampTo(preset.feedback, 0.12);
     }
   }, [groove]);
@@ -573,30 +724,33 @@ export default function Studio() {
         await Tone.start();
         const engine = ensureAudioEngine(Tone, masterVolume);
         const time = Tone.now();
+        const preset =
+          GROOVE_PRESETS.find((item) => item.id === grooveRef.current) ?? GROOVE_PRESETS[0];
+        const note = (value: string) => tunedNote(Tone, value, preset.referenceA4);
         const padIndex = Math.max(0, Math.min(15, Math.floor(pad)));
         const voiceIndex = Math.floor(padIndex / 2);
         const variant = padIndex % 2;
         if (voiceIndex === 0) {
-          engine.kick.triggerAttackRelease(variant === 0 ? "C1" : "D1", "8n", time, 0.85);
+          engine.kick.triggerAttackRelease(note(variant === 0 ? "C1" : "D1"), "8n", time, 0.85);
         } else if (voiceIndex === 1) {
           engine.snare.triggerAttackRelease("16n", time, variant === 0 ? 0.36 : 0.56);
         } else if (voiceIndex === 2) {
           engine.hat.triggerAttackRelease("32n", time, variant === 0 ? 0.2 : 0.36);
         } else if (voiceIndex === 3) {
-          engine.bass.triggerAttackRelease(variant === 0 ? "C2" : "G1", "8n", time, 0.45);
+          engine.bass.triggerAttackRelease(note(variant === 0 ? "C2" : "G1"), "8n", time, 0.45);
         } else if (voiceIndex === 4) {
           engine.clap.triggerAttackRelease("16n", time, variant === 0 ? 0.36 : 0.52);
         } else if (voiceIndex === 5) {
           engine.openHat.triggerAttackRelease("8n", time, variant === 0 ? 0.22 : 0.36);
         } else if (voiceIndex === 6) {
           engine.chord.triggerAttackRelease(
-            variant === 0 ? ["C3", "Eb3", "G3"] : ["Ab2", "C3", "Eb3"],
+            (variant === 0 ? ["C3", "Eb3", "G3"] : ["Ab2", "C3", "Eb3"]).map(note),
             "8n",
             time,
             0.24,
           );
         } else {
-          engine.lead.triggerAttackRelease(variant === 0 ? "C4" : "G4", "16n", time, 0.24);
+          engine.lead.triggerAttackRelease(note(variant === 0 ? "C4" : "G4"), "16n", time, 0.24);
         }
         setNotice("");
       } catch (error) {
@@ -647,6 +801,12 @@ export default function Studio() {
 
   useEffect(
     () => () => {
+      if (natureStopTimeoutRef.current !== null) {
+        window.clearTimeout(natureStopTimeoutRef.current);
+      }
+      if (tone432StopTimeoutRef.current !== null) {
+        window.clearTimeout(tone432StopTimeoutRef.current);
+      }
       const engine = engineRef.current;
       if (!engine) return;
       void import("tone").then((Tone) => {
@@ -654,6 +814,7 @@ export default function Studio() {
         transport.stop();
         transport.clear(engine.scheduleId);
         engine.kick.dispose();
+        engine.kickDrive.dispose();
         engine.snare.dispose();
         engine.hat.dispose();
         engine.bass.dispose();
@@ -663,6 +824,12 @@ export default function Studio() {
         engine.openHat.dispose();
         engine.chord.dispose();
         engine.lead.dispose();
+        engine.natureNoise.dispose();
+        engine.natureFilter.dispose();
+        engine.natureLfo.dispose();
+        engine.natureVolume.dispose();
+        engine.tone432.dispose();
+        engine.tone432Volume.dispose();
         Object.values(engine.trackVolumes).forEach((volume) => volume.dispose());
         engine.reverb.dispose();
         engine.delay.dispose();
@@ -707,6 +874,100 @@ export default function Studio() {
   const cycleGroove = () => {
     const currentIndex = GROOVE_PRESETS.findIndex((preset) => preset.id === groove);
     selectGroove(GROOVE_PRESETS[(currentIndex + 1) % GROOVE_PRESETS.length].id);
+  };
+
+  const toggleNatureWash = async () => {
+    if (natureTogglePendingRef.current) return;
+    natureTogglePendingRef.current = true;
+    setNatureLoading(true);
+    const enabled = !natureEnabled;
+    try {
+      const Tone = await import("tone");
+      await Tone.start();
+      const engine = ensureAudioEngine(Tone, masterVolume);
+      if (natureStopTimeoutRef.current !== null) {
+        window.clearTimeout(natureStopTimeoutRef.current);
+        natureStopTimeoutRef.current = null;
+      }
+
+      natureEnabledRef.current = enabled;
+      if (enabled) {
+        if (!natureSourceStartedRef.current) {
+          engine.natureNoise.start();
+          engine.natureLfo.start();
+          natureSourceStartedRef.current = true;
+        }
+        engine.natureVolume.volume.rampTo(-32, 0.7);
+      } else {
+        engine.natureVolume.volume.rampTo(-96, 0.7);
+        natureStopTimeoutRef.current = window.setTimeout(() => {
+          natureStopTimeoutRef.current = null;
+          if (!natureEnabledRef.current && natureSourceStartedRef.current) {
+            engine.natureNoise.stop();
+            engine.natureLfo.stop();
+            natureSourceStartedRef.current = false;
+          }
+        }, 750);
+      }
+
+      setNatureEnabled(enabled);
+      setNotice("");
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? `Nature ambience could not start: ${error.message}`
+          : "Nature ambience could not start. Check your browser's audio settings.",
+      );
+    } finally {
+      natureTogglePendingRef.current = false;
+      setNatureLoading(false);
+    }
+  };
+
+  const toggle432Tone = async () => {
+    if (tone432TogglePendingRef.current) return;
+    tone432TogglePendingRef.current = true;
+    setTone432Loading(true);
+    const enabled = !tone432Enabled;
+    try {
+      const Tone = await import("tone");
+      await Tone.start();
+      const engine = ensureAudioEngine(Tone, masterVolume);
+      if (tone432StopTimeoutRef.current !== null) {
+        window.clearTimeout(tone432StopTimeoutRef.current);
+        tone432StopTimeoutRef.current = null;
+      }
+
+      tone432EnabledRef.current = enabled;
+      if (enabled) {
+        if (!tone432SourceStartedRef.current) {
+          engine.tone432.start();
+          tone432SourceStartedRef.current = true;
+        }
+        engine.tone432Volume.volume.rampTo(-38, 0.8);
+      } else {
+        engine.tone432Volume.volume.rampTo(-96, 0.8);
+        tone432StopTimeoutRef.current = window.setTimeout(() => {
+          tone432StopTimeoutRef.current = null;
+          if (!tone432EnabledRef.current && tone432SourceStartedRef.current) {
+            engine.tone432.stop();
+            tone432SourceStartedRef.current = false;
+          }
+        }, 850);
+      }
+
+      setTone432Enabled(enabled);
+      setNotice("");
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? `432 Hz tone could not start: ${error.message}`
+          : "432 Hz tone could not start. Check your browser's audio settings.",
+      );
+    } finally {
+      tone432TogglePendingRef.current = false;
+      setTone432Loading(false);
+    }
   };
 
   const projectData = {
@@ -931,6 +1192,34 @@ export default function Studio() {
                     onPlayerReady={handleSoundCloudReady}
                   />
                 )}
+                <div className="inspector-divider" />
+                <div className="inspector-section-heading">
+                  <div><span className="eyebrow">SOUND LAYERS</span><h3>Set the atmosphere</h3></div>
+                </div>
+                <div className="soundscape-toggles">
+                  <button
+                    type="button"
+                    className={`soundscape-toggle ${natureEnabled ? "is-active" : ""}`}
+                    onClick={() => void toggleNatureWash()}
+                    aria-pressed={natureEnabled}
+                    disabled={natureLoading}
+                    aria-busy={natureLoading}
+                  >
+                    <span><b>Nature wash</b><small>{natureLoading ? "Starting layer..." : "Soft wind / rain texture"}</small></span>
+                    <span className="soundscape-indicator" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className={`soundscape-toggle ${tone432Enabled ? "is-active" : ""}`}
+                    onClick={() => void toggle432Tone()}
+                    aria-pressed={tone432Enabled}
+                    disabled={tone432Loading}
+                    aria-busy={tone432Loading}
+                  >
+                    <span><b>432 Hz tone</b><small>{tone432Loading ? "Starting layer..." : "Quiet sine layer"}</small></span>
+                    <span className="soundscape-indicator" aria-hidden="true" />
+                  </button>
+                </div>
                 <div className="inspector-divider" />
                 <div className="inspector-section-heading"><div><span className="eyebrow">MIX FX</span><h3>Shape the sound</h3></div></div>
                 <div className="mix-effects">

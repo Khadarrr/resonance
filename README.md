@@ -1,48 +1,24 @@
+# Resonance
 
-
-Local-first browser music studio. Step into a full-screen 3D room, orbit and zoom around the studio, play its pads, shape a loop in the 16-step sequencer, and move between four sound worlds.
-
-
-- Eight synthesized voices: kick, snare, closed/open hats, clap, 808 sub, chord stab, and mono lead
-- UK Garage, 808 Bounce, and Club House groove presets with adjustable tempo and swing
-- Per-track level controls, room reverb, tempo-synced delay, and a master limiter
-- Official SoundCloud Widget API player for public tracks and playlists; stream volume is independent of the built-in sequencer
-- Locally hosted glTF set dressing: a portable radio on a concrete plinth and a concrete-and-wood transit bench
-- Two clickable, rotating DJ platters, an interactive four-channel mixer with animated level meters, and a playable 4×4 pad table
-- Ambient occlusion, restrained bloom, and antialiasing for more grounded lighting and clearer scene edges
-- An on-demand controls panel for the sequencer and settings; close it to return to the unobstructed room
-- An eight-track, 16-step sequencer with live step editing, track mute, and project-compatible migration from older four-track loops
-- Audio-clock playback and adjustable tempo (70–160 BPM)
-- Master level control and a limiter on the output
-- Four selectable visual worlds: The Loft, Observatory, Deep Sea, and Greenhouse, each with a restrained, material-inspired palette
-- Automatic browser-local saving and portable JSON project export
-- Spacebar transport shortcut, numbered pad keys, and reduced-motion support
-
-Projects are stored in the browser under `resonance-project-v1`. No account or server is required.
+A local-first music studio inside an interactive 3D 
 
 ## Live demo
 
-[Open Resonance](https://resonance-theta-one.vercel.app/). Press **Play** to enable audio; browsers require a user gesture before audio can start.
+[Open Resonance](https://resonance-theta-one.vercel.app/)
 
-## Stack
+## Features
 
-- [Next.js](https://github.com/vercel/next.js) and React for the app
-- [React Three Fiber](https://github.com/pmndrs/react-three-fiber), [Drei](https://github.com/pmndrs/drei), and [Three.js](https://github.com/mrdoob/three.js) for the fixed 3D room
-- [React Three Postprocessing](https://github.com/pmndrs/react-postprocessing) and [N8AO](https://github.com/N8python/n8ao) for ambient occlusion, bloom, and antialiasing
-- [Tone.js](https://github.com/Tonejs/Tone.js) for synthesized instruments and audio-clock scheduling
-- [SoundCloud Widget API](https://developers.soundcloud.com/docs/api/html5-widget) for embedded, user-selected streams without a client ID
-- [Lucide](https://github.com/lucide-icons/lucide) for interface icons
+- 3D room with interactive DJ decks, pads, lighting, and four visual worlds
+- Eight-track, 16-step sequencer with Techno, Hardstyle, House, 808, Nature, and 432 Hz Calm presets
+- Synthesized drums and instruments, tempo, swing, mixer levels, reverb, and delay
+- Optional wind/rain ambience and a separate quiet 432 Hz tone
+- SoundCloud streaming alongside the built-in instruments
+- Browser autosave and portable project export
 
-## 3D asset credits
+Press **Play** to start the sequencer. SoundCloud streams are user-started. Projects stay in your browser; no account is required.
 
-- [Boom Box](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoomBox), a [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) model from Khronos, served from the [Three.js examples model](https://github.com/mrdoob/three.js/blob/dev/examples/models/gltf/BoomBox.glb)
-- [Bench_01](https://github.com/ToxSam/cc0-models-Polygonal-Mind/blob/main/projects/transit/Bench_01.glb), from Polygonal Mind's Transit collection in the [Open Source 3D Assets registry](https://github.com/ToxSam/open-source-3D-assets), licensed CC0
-- Warehouse HDRI from [pmndrs/assets](https://github.com/pmndrs/assets/tree/main/src/hdri), sourced from [Poly Haven](https://polyhaven.com/hdris) and licensed [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+## Built with
 
-The project pattern is serializable and separate from the audio engine. Tone.js schedules notes against its transport clock; React state drives the controls and visual playhead, not the sound timing. The 3D scene starts from a composed camera, adapts its framing to the screen, and updates its spectrum and pad lights in the render loop.
+Next.js, React, React Three Fiber, Three.js, Tone.js, and the SoundCloud Widget API.
 
-SoundCloud playback is provided by its official embedded player and is mixed by the browser alongside the local Tone.js instruments. The supplied Vogue track loads as the default without autoplay; start it from the embedded player. Its stream volume is separate from Resonance's master control; no SoundCloud credentials or user account data are stored. SoundCloud's cross-origin player exposes playback position, not waveform data, so its timeline animates the room lights, mixer meters, platter, pads, and wall spectrum; built-in instruments continue to drive the scene from Tone.js analyser data.
-
-## Roadmap
-
-Next up: custom sample import and trimming, synth and mixer controls, project history, performance mode, and shared sessions.
+3D assets: [Khronos Boom Box](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoomBox), [Polygonal Mind Bench](https://github.com/ToxSam/cc0-models-Polygonal-Mind/blob/main/projects/transit/Bench_01.glb), and [Poly Haven HDRI](https://polyhaven.com/hdris) (CC0).
